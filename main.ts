@@ -10,7 +10,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
-import { initTables, buildG1Table, sandwich } from './lib.mjs';
+import { initTables, buildG1Hash, sandwich } from './lib.mjs';
 import { solve as kitSolve, initTables as kitInit } from './twophase.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
@@ -57,7 +57,7 @@ const D13 = {
 
 initTables();
 kitInit();
-const table = buildG1Table(8);
+const table = buildG1Hash(8);
 for (const id of readdirSync(I).sort()) {
   const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);

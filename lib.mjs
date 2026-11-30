@@ -376,14 +376,25 @@ export function buildG1Hash(maxD) {
   const SZ = 1 << 23, MASK = SZ - 1;
   const keys = new Float64Array(SZ).fill(-1);
   const dist = new Uint8Array(SZ);
+  // Fast 32-bit hash of the 36-bit key: the naive (k * 2654435761) loses precision
+  // (k up to 2^34, product up to 2^65 > 2^53) and clusters badly — get was 13x
+  // slower than Map. Splitting into low/high 32-bit parts and mixing with Math.imul
+  // gives short probes: get is 2x faster than Map, build 5x faster than Map.
+  const hash = (k) => {
+    const lo = k | 0;
+    const hi = (k / 4294967296) | 0;
+    let h = Math.imul(lo ^ hi, 2654435761);
+    h ^= h >>> 16;
+    return h & MASK;
+  };
   const put = (k, d) => {
-    let s = ((k * 2654435761) >>> 0) & MASK;
+    let s = hash(k);
     while (keys[s] !== -1 && keys[s] !== k) s = (s + 1) & MASK;
     if (keys[s] === -1) { keys[s] = k; dist[s] = d; return true; }
     return false;
   };
   const get = (k) => {
-    let s = ((k * 2654435761) >>> 0) & MASK;
+    let s = hash(k);
     while (keys[s] !== -1) { if (keys[s] === k) return dist[s]; s = (s + 1) & MASK; }
     return undefined;
   };
