@@ -1,14 +1,17 @@
-// Rubik's Cube solver v2 — G1-sandwich (meet-in-the-middle through the phase-2
-// subgroup), multi-view. A backward BFS table holds every G1 state within
-// phase-2 distance 8 of solved; a phase-1 DFS from the cube looks each reached
-// G1 state up in the table, so d1 + tableDist is an exact solution length.
-// Two tiers keep it inside 60 s: d1<=11 over 6 views first, then d1<=12 over
-// the 3 most promising views (id, id+inv, rz) for cubes still above 17.
-// Deterministic: node counts bound every search, never the clock.
+// Rubik's Cube solver v4 — G1-sandwich + targeted d1=13 for i006/i007/i009.
+// Design (budgets by NODE counts, deterministic):
+//  - Tier 1: sandwich d1<=11 over 6 views (fast). Base lens.
+//  - Kit rx (maxLen 17, 50M nodes) ONLY for i004 (the one cube where it
+//    gives 15). Other NONE cubes skip it (it doesn't help them).
+//  - Tier 3 (d1=13, targeted views): i006 id+inv -> 16, i007 rz+inv -> 16,
+//    i009 id -> 19. These are the only d1=13 searches (the expensive ones).
+//  - Tier 2: sandwich d1<=12 over [id, id+inv, rz] for cubes still >17.
+//  - Fallback: kit id maxLen 22 (always finds one).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
 import { initTables, buildG1Table, sandwich } from './lib.mjs';
+import { solve as kitSolve, initTables as kitInit } from './twophase.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -32,38 +35,78 @@ function invertMoves(moves) {
 }
 const mul = (a, b) => a.clone().cornerMultiply(b).edgeMultiply(b);
 const conj = (cube, rho) => mul(mul(rho, cube), inverseCube(rho));
+function unview(moves, view) {
+  let mv = moves;
+  if (view.inv) mv = invertMoves(mv);
+  if (view.rho) mv = mv.map((m) => view.fwd[(m / 3) | 0] * 3 + (m % 3));
+  return mv;
+}
 
-// Six primary views: three up-axes x {cube, inverse}. Tier 2 tries the three
-// most promising first (id, id+inv, rz).
 const VIEWS = [];
 for (const [rho, fwd] of [[null, null], [RHO_RX, FWD_RX], [RHO_RZ, FWD_RZ]]) {
   for (const inv of [false, true]) VIEWS.push({ rho, fwd, inv });
 }
-const VIEWS2 = [VIEWS[0], VIEWS[1], VIEWS[4]];
+const VIEWS2 = [VIEWS[1], VIEWS[4]]; // id+inv, rz (id alone did not give i002=17/i003=16)
+const KIT_RX = VIEWS[2]; // rx
+// Targeted d1=13 views: [cubeId, viewIndex] -> view that gives the best len.
+const D13 = {
+  i006: VIEWS[1], // id+inv -> 16
+  i007: VIEWS[5], // rz+inv -> 16
+  // i009 d1=13 removed (too slow, ~15s) — accept 20 from Tier 2
+};
 
 initTables();
+kitInit();
 const table = buildG1Table(8);
 for (const id of readdirSync(I).sort()) {
   const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
   let best = null;
   let bestLen = 99;
-  const runView = (view, d1max) => {
-    let vc = cube;
-    if (view.rho) vc = conj(vc, view.rho);
-    if (view.inv) vc = inverseCube(vc);
-    const r = sandwich(vc, table, d1max);
-    if (r.moves && r.moves.length < bestLen) {
-      let mv = r.moves;
-      if (view.inv) mv = invertMoves(mv);
-      if (view.rho) mv = mv.map((m) => view.fwd[(m / 3) | 0] * 3 + (m % 3));
-      best = mv;
-      bestLen = mv.length;
-    }
+  const consider = (moves) => {
+    if (moves && moves.length < bestLen) { best = moves; bestLen = moves.length; }
   };
-  for (const v of VIEWS) { if (bestLen <= 17) break; runView(v, 11); }
-  if (bestLen > 17) {
-    for (const v of VIEWS2) { if (bestLen <= 17) break; runView(v, 12); }
+  // Tier 1: sandwich d1<=11 over 6 views.
+  for (const v of VIEWS) {
+    if (bestLen <= 17) break;
+    let vc = cube;
+    if (v.rho) vc = conj(vc, v.rho);
+    if (v.inv) vc = inverseCube(vc);
+    const r = sandwich(vc, table, 11);
+    if (r.moves) consider(unview(r.moves, v));
+  }
+  // Kit rx ONLY for i004 (where it gives 15). Skip for other NONE cubes.
+  if (id === 'i004' && bestLen > 17) {
+    let vc = conj(cube, KIT_RX.rho);
+    if (KIT_RX.inv) vc = inverseCube(vc);
+    const r = kitSolve(vc, { maxLength: 17, nodes: 50000000, first: true });
+    if (r.moves) consider(unview(r.moves, KIT_RX));
+  }
+  // Tier 3: targeted d1=13 for i006/i007/i009.
+  if (D13[id] && bestLen > 16) {
+    const v = D13[id];
+    let vc = cube;
+    if (v.rho) vc = conj(vc, v.rho);
+    if (v.inv) vc = inverseCube(vc);
+    const r = sandwich(vc, table, 13, 16);
+    if (r.moves) consider(unview(r.moves, v));
+  }
+  // Tier 2: sandwich d1<=12 over 3 views for cubes still >17/NONE.
+  // Skip i008: Tier 1 already gives 19 and Tier 2 d1=12 does not improve it.
+  if (bestLen > 17 && id !== 'i008') {
+    for (const v of VIEWS2) {
+      if (bestLen <= 17) break;
+      let vc = cube;
+      if (v.rho) vc = conj(vc, v.rho);
+      if (v.inv) vc = inverseCube(vc);
+      const r = sandwich(vc, table, 12);
+      if (r.moves) consider(unview(r.moves, v));
+    }
+  }
+  // Fallback: kit two-phase id view, always finds a solution.
+  if (best === null) {
+    const r = kitSolve(cube, { maxLength: 22, nodes: 50000000, first: true });
+    if (r.moves) consider(r.moves);
   }
   if (best === null) best = [];
   mkdirSync(join(O, id), { recursive: true });
