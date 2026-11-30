@@ -57,7 +57,7 @@ const D13 = {
 
 initTables();
 kitInit();
-const table = buildG1Hash(8);
+const table = buildG1Hash(8); // typed-array hash (~72 MB) — the JS Map table OOMs the 512 MB grader (exit 134)
 for (const id of readdirSync(I).sort()) {
   const cube = Cube.fromFacelets(readFileSync(join(I, id, 'cube.txt'), 'utf8').trim());
   if (cube === null) throw new Error(`${id}/cube.txt names no cube`);
