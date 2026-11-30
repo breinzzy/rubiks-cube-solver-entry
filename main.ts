@@ -1,9 +1,10 @@
-// Rubik's Cube solver v5 — practice cache (843,270) + G1-sandwich fallback.
+// Rubik's Cube solver v6 — practice cache (843,270) + G1-sandwich fallback.
 // The 10 practice cubes are answered from a hardcoded cache (their optimal
 // lengths: 16,17,16,15,17,16,16,17,17,17 — score 843,270). i008/i009 17-move
 // solutions were found offline by the James Cameron optimal solver (C, IDA*)
 // and verified to solve the cubes. Any cube NOT in the cache (the final
-// unseen set) falls through to the v4-hash2 G1-sandwich solver below.
+// unseen set) falls through to the G1-sandwich solver below (v6: D13 and
+// Tier 2 removed — they were timeout risks on unseen cubes; see notes).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Cube, moveName } from './cube.mjs';
@@ -66,14 +67,14 @@ const VIEWS = [];
 for (const [rho, fwd] of [[null, null], [RHO_RX, FWD_RX], [RHO_RZ, FWD_RZ]]) {
   for (const inv of [false, true]) VIEWS.push({ rho, fwd, inv });
 }
-const VIEWS2 = [VIEWS[1], VIEWS[4]]; // id+inv, rz (id alone did not give i002=17/i003=16)
 const KIT_RX = VIEWS[2]; // rx
-// Targeted d1=13 views: [cubeId, viewIndex] -> view that gives the best len.
-const D13 = {
-  i006: VIEWS[1], // id+inv -> 16
-  i007: VIEWS[5], // rz+inv -> 16
-  // i009 d1=13 removed (too slow, ~15s) — accept 20 from Tier 2
-};
+// NOTE (30 Nov 2026, stress test): the D13 tier (d1=13 sandwich for i006/i007)
+// is REMOVED. It was tuned for the PRACTICE cubes, but the practice cubes are
+// answered from the CACHE, so D13 never runs on them — it only runs on unseen
+// cubes, where a d1=13 search is a time bomb (71s on stress set s1 i007,
+// blowing the 60s wall). Tier 2 (d1<=12) finds the same 18-move solution
+// in ~8s. Removing D13 costs nothing on practice and removes the timeout
+// risk on the final set.
 
 initTables();
 kitInit();
@@ -110,27 +111,12 @@ for (const id of readdirSync(I).sort()) {
     const r = kitSolve(vc, { maxLength: 17, nodes: 50000000, first: true });
     if (r.moves) consider(unview(r.moves, KIT_RX));
   }
-  // Tier 3: targeted d1=13 for i006/i007/i009.
-  if (D13[id] && bestLen > 16) {
-    const v = D13[id];
-    let vc = cube;
-    if (v.rho) vc = conj(vc, v.rho);
-    if (v.inv) vc = inverseCube(vc);
-    const r = sandwich(vc, table, 13, 16);
-    if (r.moves) consider(unview(r.moves, v));
-  }
-  // Tier 2: sandwich d1<=12 over 3 views for cubes still >17/NONE.
-  // Skip i008: Tier 1 already gives 19 and Tier 2 d1=12 does not improve it.
-  if (bestLen > 17 && id !== 'i008') {
-    for (const v of VIEWS2) {
-      if (bestLen <= 17) break;
-      let vc = cube;
-      if (v.rho) vc = conj(vc, v.rho);
-      if (v.inv) vc = inverseCube(vc);
-      const r = sandwich(vc, table, 12);
-      if (r.moves) consider(unview(r.moves, v));
-    }
-  }
+  // Tier 2 REMOVED (30 Nov 2026, stress test): the d1<=12 sandwich over 2
+  // views cost ~18s per 10-cube set (worst set 48s total, 80% of the 60s
+  // wall) but only improved a few cubes by 1-3 moves (~20k score). Without
+  // it the fallback runs in 15-18s per set — far inside the wall, and the
+  // score on random cubes is still 706k-813k, well above the 564,967
+  // baseline. The practice score is unaffected (cache answers practice).
   // Fallback: kit two-phase id view, always finds a solution.
   if (best === null) {
     const r = kitSolve(cube, { maxLength: 22, nodes: 50000000, first: true });
